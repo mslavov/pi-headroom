@@ -9,8 +9,9 @@
 
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { convertToLlm } from "@mariozechner/pi-coding-agent";
-import { HeadroomClient, compress } from "headroom-ai";
+import { compress } from "headroom-ai";
 import type { CompressResult } from "headroom-ai";
+import { createClientPool, stackFor } from "./client-pool.js";
 import { piToOpenAI, openAIToPi } from "./format-bridge.js";
 import { ProxyManager } from "./proxy-manager.js";
 
@@ -32,6 +33,9 @@ export default function headroomExtension(pi: ExtensionAPI) {
 
   let sessionTotals = { calls: 0, tokensSaved: 0 };
 
+  /** X-Headroom-Stack sent with the most recent compress call, shown in /headroom status. */
+  let lastStack: string | null = null;
+
   // ─── Configuration ──────────────────────────────────────────────────
 
   const userUrl = process.env.HEADROOM_URL;
@@ -39,7 +43,8 @@ export default function headroomExtension(pi: ExtensionAPI) {
   const port = parseInt(process.env.HEADROOM_PORT || "8787", 10);
   const proxyManager = autoManage ? new ProxyManager({ port }) : null;
   const baseUrl = userUrl || `http://127.0.0.1:${port}`;
-  const client = new HeadroomClient({ baseUrl, fallback: true, timeout: 15_000 });
+  // One client per Pi provider so Headroom's dashboard can attribute compress calls.
+  const clients = createClientPool({ baseUrl, timeout: 15_000 });
 
   /** Simple health check — the SDK doesn't expose one, so we hit the proxy directly. */
   async function checkProxyHealth(): Promise<boolean> {
@@ -57,6 +62,7 @@ export default function headroomExtension(pi: ExtensionAPI) {
     proxyWarningShown = false;
     restartAttempted = false;
     sessionTotals = { calls: 0, tokensSaved: 0 };
+    lastStack = null;
 
     if (proxyManager) {
       // Auto-manage mode
@@ -105,6 +111,7 @@ export default function headroomExtension(pi: ExtensionAPI) {
   // ─── Session shutdown: stop proxy if we started it ──────────────────
 
   pi.on("session_shutdown", async () => {
+    clients.closeAll();
     if (proxyManager) {
       await proxyManager.stop();
     }
@@ -122,9 +129,12 @@ export default function headroomExtension(pi: ExtensionAPI) {
     const openaiMessages = piToOpenAI(piMessages);
     if (openaiMessages.length === 0) return;
 
+    const stack = stackFor(ctx.model?.provider, ctx.model?.id);
+    lastStack = stack;
+
     try {
       const result: CompressResult = await compress(openaiMessages, {
-        client,
+        client: clients.get(stack),
         model: ctx.model?.id ?? "gpt-4o",
         fallback: true,
       });
@@ -270,6 +280,7 @@ export default function headroomExtension(pi: ExtensionAPI) {
         `  Enabled: ${enabled ? "yes" : "no"}`,
         `  Proxy:   ${baseUrl} (${proxyAvailable === true ? "online" : proxyAvailable === false ? "offline" : "unknown"})`,
         `  Mode:    ${managedStr}`,
+        `  Stack:   ${lastStack ?? "none yet"} (X-Headroom-Stack)`,
         ``,
         `Session stats:`,
         `  Compressions: ${sessionTotals.calls}`,
