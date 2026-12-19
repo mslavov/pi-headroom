@@ -12,6 +12,7 @@ import { convertToLlm } from "@mariozechner/pi-coding-agent";
 import { compress } from "headroom-ai";
 import type { CompressResult } from "headroom-ai";
 import { createClientPool, stackFor } from "./client-pool.js";
+import { COMPRESS_MODE_ENV, resolveCompressMode } from "./compress-mode.js";
 import { piToOpenAI, openAIToPi } from "./format-bridge.js";
 import { ProxyManager } from "./proxy-manager.js";
 
@@ -45,6 +46,9 @@ export default function headroomExtension(pi: ExtensionAPI) {
   const baseUrl = userUrl || `http://127.0.0.1:${port}`;
   // One client per Pi provider so Headroom's dashboard can attribute compress calls.
   const clients = createClientPool({ baseUrl, timeout: 15_000 });
+  const compressMode = resolveCompressMode();
+  const compressConfig = compressMode.mode ? { mode: compressMode.mode } : undefined;
+  let invalidModeWarned = false;
 
   /** Simple health check — the SDK doesn't expose one, so we hit the proxy directly. */
   async function checkProxyHealth(): Promise<boolean> {
@@ -63,6 +67,14 @@ export default function headroomExtension(pi: ExtensionAPI) {
     restartAttempted = false;
     sessionTotals = { calls: 0, tokensSaved: 0 };
     lastStack = null;
+
+    if (compressMode.invalid && !invalidModeWarned) {
+      invalidModeWarned = true;
+      ctx.ui.notify(
+        `Unknown ${COMPRESS_MODE_ENV}="${compressMode.invalid}"; using ${compressMode.label}.`,
+        "warning",
+      );
+    }
 
     if (proxyManager) {
       // Auto-manage mode
@@ -137,6 +149,7 @@ export default function headroomExtension(pi: ExtensionAPI) {
         client: clients.get(stack),
         model: ctx.model?.id ?? "gpt-4o",
         fallback: true,
+        config: compressConfig,
       });
 
       if (!result.compressed || result.tokensSaved <= 0) {
@@ -281,6 +294,7 @@ export default function headroomExtension(pi: ExtensionAPI) {
         `  Proxy:   ${baseUrl} (${proxyAvailable === true ? "online" : proxyAvailable === false ? "offline" : "unknown"})`,
         `  Mode:    ${managedStr}`,
         `  Stack:   ${lastStack ?? "none yet"} (X-Headroom-Stack)`,
+        `  Compression: ${compressMode.label} (${COMPRESS_MODE_ENV})`,
         ``,
         `Session stats:`,
         `  Compressions: ${sessionTotals.calls}`,
