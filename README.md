@@ -43,12 +43,44 @@ pi -e ./pi-headroom
 |------------------|-------------------------|------------------------------------------------------------|
 | `HEADROOM_URL`   | _(none)_                | Set to use your own proxy. **Disables auto-management.**   |
 | `HEADROOM_PORT`  | `8787`                  | Port for the auto-managed proxy                            |
+| `PI_HEADROOM_ROUTER_PROVIDERS` | _(none)_  | Extra comma-separated router provider ids, added to `cursor` (see [Dashboard attribution](#dashboard-attribution)) |
+| `PI_HEADROOM_COMPRESS_MODE` | `lossless` | Compression mode sent to `/v1/compress` (see [Compression mode](#compression-mode)) |
 
 ### Auto-management vs. manual mode
 
 - **No env vars set** (default): The extension auto-installs, auto-starts, and auto-stops the proxy. Zero-config.
 - **`HEADROOM_URL` set**: The extension skips auto-management and health-checks the URL you provide. You manage the proxy yourself.
 - **`HEADROOM_PORT` set**: The auto-managed proxy starts on your chosen port instead of 8787.
+
+## Compression mode
+
+Pi has no `headroom_retrieve` tool, so the model cannot fetch anything Headroom drops. The extension therefore asks for `lossless` compression by default. That mode applies only formatting folds such as JSON minification and dedupe, and it never replaces content with a retrieval pointer.
+
+| `PI_HEADROOM_COMPRESS_MODE` | Behavior |
+|-----------------------------|----------|
+| `lossless` (default)        | No information loss. Smaller savings. |
+| `lossless_then_lossy`       | Lossless first, then lossy compression for what is still large. |
+| `lossy_inline`              | Lossy compression inline. |
+| `server`                    | Sends no mode, so Headroom uses its default lossy pipeline. |
+
+`ccr` and unknown values fall back to `lossless` with a warning, because CCR markers point at a tool Pi never registers. `/headroom status` shows the active mode.
+
+## Dashboard attribution
+
+Every compress call sends an `X-Headroom-Stack` header named after the active Pi provider. Headroom's dashboard uses it to show a separate Agent Usage row per provider instead of one "Compress" row.
+
+| Pi provider/model           | Stack sent      | Dashboard row |
+|-----------------------------|-----------------|---------------|
+| `zai/glm-5.4`               | `zai`           | Zai           |
+| `kimi-coding/k3.1-pro`      | `kimi-coding`   | Kimi Coding   |
+| `anthropic/claude-opus-5-5` | `anthropic`     | Claude        |
+| `google/gemini-3.1-pro-preview` | `google`    | Gemini        |
+| `cursor/default`            | `cursor`        | Cursor        |
+| `cursor/claude-opus-5-5`    | `cursor-claude` | Cursor Claude |
+
+A stack tag takes priority over Headroom's model-name guess. For **router providers**, which serve models from other vendors, the extension adds the model family (`claude`, `gemini` or `codex`) when the model id names one. That way the row shows both the route and the model family. `cursor` is a router by default; add others with `PI_HEADROOM_ROUTER_PROVIDERS=smart-router,openrouter`.
+
+Stack values are lowercased and limited to `a-z`, `0-9`, `.`, `_` and `-`. When Pi reports no provider, the stack is `pi`. `/headroom status` shows the stack used for the last call.
 
 ## Commands
 
@@ -92,6 +124,8 @@ pi-headroom/
 ├── tsconfig.json
 ├── src/
 │   ├── index.ts          # Extension: context hook, lifecycle, commands
+│   ├── client-pool.ts    # Per-provider Headroom clients and X-Headroom-Stack values
+│   ├── compress-mode.ts  # PI_HEADROOM_COMPRESS_MODE → /v1/compress config.mode
 │   ├── format-bridge.ts  # Pi-AI ↔ OpenAI message format conversion
 │   └── proxy-manager.ts  # Auto-install, start, stop, health check
 └── README.md

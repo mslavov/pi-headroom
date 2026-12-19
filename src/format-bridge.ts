@@ -10,7 +10,7 @@
  *   SystemMessage   { role: "system", content: string }
  *   UserMessage     { role: "user", content: string | ContentPart[] }
  *   AssistantMessage { role: "assistant", content: string | null, tool_calls?: ToolCall[] }
- *   ToolMessage     { role: "tool", content: string, tool_call_id: string }
+ *   ToolMessage     { role: "tool", content: string | (TextContentPart | ToolResultMediaPart)[], tool_call_id: string }
  */
 
 import type {
@@ -232,7 +232,7 @@ function alignToolResultMessage(comp: OpenAIMessage & { role: "tool" }, orig: Me
   if (orig.role === "toolResult") {
     return {
       ...orig,
-      content: [{ type: "text", text: comp.content }],
+      content: [{ type: "text", text: toolResultText(comp.content) }],
     };
   }
 
@@ -309,13 +309,25 @@ function buildFreshToolResultMessage(comp: OpenAIMessage & { role: "tool" }): Pi
     role: "toolResult",
     toolCallId: comp.tool_call_id,
     toolName: "unknown",
-    content: [{ type: "text", text: comp.content }],
+    content: [{ type: "text", text: toolResultText(comp.content) }],
     isError: false,
     timestamp: Date.now(),
   };
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────
+
+/**
+ * Flattens OpenAI tool message content to plain text. headroom-ai 0.46 types it as
+ * `string | parts[]`; only the text parts fit Pi's text-only tool result content.
+ */
+function toolResultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content.filter((p: any) => p?.type === "text").map((p: any) => p.text).join("");
+  }
+  return "";
+}
 
 function safeJsonParse(str: string): Record<string, any> {
   try {
